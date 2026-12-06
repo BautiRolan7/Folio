@@ -12,6 +12,18 @@
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
+  /* Compact the whole UI (rem-based) on short viewports such as laptops at 100–125% zoom */
+  @media (max-height: 800px) {
+    html {
+      font-size: 15px;
+    }
+  }
+  @media (max-height: 680px) {
+    html {
+      font-size: 14px;
+    }
+  }
+
   html,
   body,
   #root {

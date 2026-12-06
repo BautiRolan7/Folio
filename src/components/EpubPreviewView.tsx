@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Images as ImagesIcon,
   ImagePlus,
   Italic,
   Library as LibraryIcon,
@@ -720,6 +721,7 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
   const [showCover, setShowCover] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [coverError, setCoverError] = useState<string | null>(null);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
 
   const COL_GAP = 40;
   const stride = screenSize.w + COL_GAP;
@@ -887,10 +889,10 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
     else if (rel > 0.7) nextPage();
   };
 
-  const handleCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  /** Images that end up in the book (selected PDF figures, uploads and AI visuals). */
+  const bookImages = useMemo(() => images.filter((img) => img.selected || img.userAdded), [images]);
+
+  const applyCoverFile = async (file: File) => {
     setCoverBusy(true);
     setCoverError(null);
     try {
@@ -901,6 +903,18 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
     } finally {
       setCoverBusy(false);
     }
+  };
+
+  const handleCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) await applyCoverFile(file);
+  };
+
+  const handleCoverFromBookImage = async (img: ExtractedImage) => {
+    setCoverPickerOpen(false);
+    const file = new File([img.blob], `${img.id}.png`, { type: img.blob.type || img.mimeType });
+    await applyCoverFile(file);
   };
 
   const progressPct = chapters.length
@@ -942,6 +956,61 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
       `}</style>
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileChosen} />
       <input ref={coverInputRef} type="file" accept="image/*" className="hidden" onChange={handleCoverFile} />
+      {coverPickerOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-6 backdrop-blur-sm"
+            onClick={() => setCoverPickerOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-label="Elegir imagen del libro para la tapa"
+              onClick={(e) => e.stopPropagation()}
+              className={`flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl p-5 ${t.cardClass}`}
+            >
+              <div className="mb-4 flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="font-serif text-[22px] leading-tight font-normal text-white">
+                    Elegí la imagen de tapa
+                  </h3>
+                  <p className={`mt-1 text-xs ${t.mutedText}`}>
+                    Se recorta al centro en formato vertical (1600×2560).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCoverPickerOpen(false)}
+                  aria-label="Cerrar"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="studio-scroll grid min-h-0 grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-4">
+                {bookImages.map((img) => (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={() => void handleCoverFromBookImage(img)}
+                    className="group flex flex-col overflow-hidden rounded-xl border border-white/15 bg-black/25 text-left transition-colors hover:border-white/70 focus-visible:border-white focus-visible:outline-none"
+                  >
+                    <span className="relative block aspect-[5/8] w-full overflow-hidden bg-white/95">
+                      <img
+                        src={img.objectUrl}
+                        alt={img.caption || `Figura ${img.id}`}
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    </span>
+                    <span className="truncate px-2.5 py-1.5 text-[11px] text-white/75">
+                      {img.caption || `Pág. ${img.pageNumber}`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* ───────────── Left: ordered editing options ───────────── */}
       <aside className={`flex w-[300px] shrink-0 flex-col gap-1.5 rounded-2xl p-3 ${t.cardClass}`}>
@@ -1057,6 +1126,15 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
                   >
                     {coverBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
                     {coverUrl ? 'Cambiar imagen' : 'Cargar imagen'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={coverBusy || bookImages.length === 0}
+                    onClick={() => setCoverPickerOpen(true)}
+                    title={bookImages.length === 0 ? 'El libro no tiene imágenes' : 'Usar una imagen del libro como tapa'}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] disabled:opacity-50 ${t.secondaryBtn}`}
+                  >
+                    <ImagesIcon className="h-3.5 w-3.5" /> Usar imagen del libro
                   </button>
                   {coverUrl && (
                     <button

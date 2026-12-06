@@ -40,7 +40,7 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-2xl flex-col justify-center gap-4 py-2">
+    <div className="mx-auto flex h-full w-full max-w-2xl flex-col justify-center gap-4 py-[clamp(96px,22vh,180px)]">
       {/* Drop zone */}
       <div
         onDragOver={(e) => {
@@ -62,7 +62,7 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
         <img
           src="/logocompleto.svg"
           alt="Folio"
-          className="pointer-events-none absolute bottom-full left-1/2 mb-6 h-auto w-[240px] -translate-x-1/2 drop-shadow-[0_6px_18px_rgba(0,0,0,0.18)] select-none"
+          className="pointer-events-none absolute bottom-full left-1/2 mb-[clamp(10px,2.5vh,24px)] h-auto w-[clamp(130px,24vh,240px)] -translate-x-1/2 drop-shadow-[0_6px_18px_rgba(0,0,0,0.18)] select-none"
           draggable={false}
         />
         <input
@@ -78,7 +78,7 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
 
         <div
           onClick={() => !isProcessing && inputRef.current?.click()}
-          className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/30 px-6 py-9 text-center transition-colors hover:border-white/70 hover:bg-white/5"
+          className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/30 px-6 py-9 text-center [@media(max-height:720px)]:py-6 transition-colors hover:border-white/70 hover:bg-white/5"
         >
           <div className={`mb-3 flex h-12 w-12 items-center justify-center rounded-2xl ${t.accentBadge}`}>
             <FileUp className="h-6 w-6" strokeWidth={1.6} />
