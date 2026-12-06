@@ -1,8 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, FileText, FileUp, Trash2 } from 'lucide-react';
 import { getThemeTokens } from '../lib/theme';
 import { ShinyBorder } from './ui/shiny-border';
 import type { ParsedPdfDocument, PdfProgressState, VisualTheme } from '../types/studio';
+
+let logoIntroPlayed = false;
 
 interface UploadWorkspaceViewProps {
   theme: VisualTheme;
@@ -26,6 +28,23 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  // Logo intro plays once per page load, after the splash screen is gone.
+  const [logoIntro, setLogoIntro] = useState<'pending' | 'play' | 'done'>(() =>
+    logoIntroPlayed ? 'done' : 'pending',
+  );
+  useEffect(() => {
+    if (logoIntro !== 'pending') return;
+    const start = () => {
+      logoIntroPlayed = true;
+      setLogoIntro('play');
+    };
+    if (window.__folioReady) {
+      start();
+      return;
+    }
+    window.addEventListener('folio:ready', start, { once: true });
+    return () => window.removeEventListener('folio:ready', start);
+  }, [logoIntro]);
   const t = getThemeTokens(theme);
 
   const isProcessing =
@@ -41,6 +60,18 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
 
   return (
     <div className="mx-auto flex h-full w-full max-w-2xl flex-col justify-center gap-4 py-[clamp(96px,22vh,180px)]">
+      <div className="relative">
+      {/* Brand: sits above the box (so the box stays centered) and, on first load, rises from behind it */}
+      <img
+        src="/logocompleto.svg"
+        alt="Folio"
+        className={`pointer-events-none absolute bottom-full left-1/2 z-0 mb-[clamp(10px,2.5vh,24px)] h-auto w-[clamp(130px,24vh,240px)] -translate-x-1/2 drop-shadow-[0_6px_18px_rgba(0,0,0,0.18)] select-none ${
+          logoIntro === 'pending' ? 'folio-logo-hidden' : logoIntro === 'play' ? 'folio-logo-rise' : ''
+        }`}
+        draggable={false}
+        onAnimationEnd={() => setLogoIntro('done')}
+      />
+
       {/* Drop zone */}
       <div
         onDragOver={(e) => {
@@ -53,18 +84,11 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
           setIsDragging(false);
           handleFiles(e.dataTransfer.files);
         }}
-        className={`relative rounded-2xl p-4 transition-all ${t.cardClass} ${
+        className={`relative z-10 rounded-2xl p-4 transition-all ${t.cardClass} ${
           isDragging ? 'ring-2 ring-white' : ''
         }`}
       >
         <ShinyBorder accentColor="#ffffff" accentSoftColor="#ffffff" cornerRadius={16} />
-        {/* Brand: positioned above the box so the box itself stays centered in the viewport */}
-        <img
-          src="/logocompleto.svg"
-          alt="Folio"
-          className="pointer-events-none absolute bottom-full left-1/2 mb-[clamp(10px,2.5vh,24px)] h-auto w-[clamp(130px,24vh,240px)] -translate-x-1/2 drop-shadow-[0_6px_18px_rgba(0,0,0,0.18)] select-none"
-          draggable={false}
-        />
         <input
           ref={inputRef}
           type="file"
@@ -146,6 +170,7 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
             </button>
           </div>
         )}
+      </div>
       </div>
     </div>
   );

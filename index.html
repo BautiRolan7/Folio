@@ -24,12 +24,103 @@
     <meta name="twitter:image" content="/og-image.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Non-blocking fonts so the splash paints immediately (the app waits for them before showing) -->
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <link rel="preload" href="/logocompleto.svg" as="image" type="image/svg+xml" />
+
+    <!-- Splash screen -->
+    <style>
+      #folio-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000;
+        transition: opacity 0.6s ease, visibility 0.6s ease;
+      }
+      #folio-splash.done {
+        opacity: 0;
+        visibility: hidden;
+      }
+      #folio-splash .logo {
+        position: relative;
+        width: min(320px, 56vw);
+        aspect-ratio: 180.88 / 111.28;
+      }
+      #folio-splash .logo img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        user-select: none;
+        -webkit-user-drag: none;
+      }
+      /* Faint full silhouette underneath */
+      #folio-splash .base {
+        opacity: 0.08;
+      }
+      /* Revealed from the left; opacity rises with progress */
+      #folio-splash .fill {
+        --p: 0;
+        clip-path: inset(0 calc((1 - var(--p)) * 100%) 0 0);
+        opacity: calc(0.25 + var(--p) * 0.75);
+        transition: clip-path 0.35s ease-out, opacity 0.35s ease-out;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #folio-splash, #folio-splash .fill { transition: none; }
+      }
+    </style>
   </head>
-  <body class="bg-[#1d4fb8] text-slate-100 antialiased selection:bg-amber-200/30">
+  <body style="background: #000" class="text-slate-100 antialiased selection:bg-amber-200/30">
+    <div id="folio-splash" role="progressbar" aria-label="Cargando Folio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div class="logo">
+        <img class="base" src="/logocompleto.svg" alt="" />
+        <img class="fill" src="/logocompleto.svg" alt="Folio" />
+      </div>
+    </div>
+    <script>
+      // Splash progress: creeps forward on its own (never past 90%) and jumps as real
+      // milestones complete; main.tsx calls __folioSplash.finish() when the app is ready.
+      (function () {
+        var el = document.getElementById('folio-splash');
+        var fill = el.querySelector('.fill');
+        var p = 0;
+        var done = false;
+        function set(v) {
+          p = Math.max(p, Math.min(1, v));
+          fill.style.setProperty('--p', p.toFixed(3));
+          el.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+        }
+        var timer = setInterval(function () {
+          if (!done) set(p + (0.9 - p) * 0.06);
+        }, 120);
+        window.addEventListener('DOMContentLoaded', function () { set(0.35); });
+        window.__folioSplash = {
+          set: set,
+          finish: function () {
+            if (done) return;
+            done = true;
+            clearInterval(timer);
+            set(1);
+            setTimeout(function () {
+              el.classList.add('done');
+              window.__folioReady = true;
+              window.dispatchEvent(new Event('folio:ready'));
+              setTimeout(function () { el.remove(); }, 700);
+            }, 400);
+          },
+        };
+        // Safety net: never keep the user waiting forever.
+        setTimeout(function () { window.__folioSplash.finish(); }, 15000);
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
