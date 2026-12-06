@@ -67,6 +67,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ refreshKey, onEdit }) 
   const [records, setRecords] = useState<LibraryBook[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [coverUrls, setCoverUrls] = useState<Map<string, string>>(new Map());
+  const [activeTitle, setActiveTitle] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -128,21 +130,42 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ refreshKey, onEdit }) 
 
   return (
     <div className="relative mx-auto h-full w-full overflow-hidden rounded-2xl text-white">
-      <div
-        className={`absolute top-4 left-4 z-10 flex items-center gap-2.5 rounded-2xl py-2 pr-4 pl-2 ${t.cardClass}`}
-      >
-        <span className={`flex h-8 w-8 items-center justify-center rounded-xl ${t.accentBadge}`}>
-          <Library className="h-4 w-4" strokeWidth={1.8} />
-        </span>
-        <span className="font-serif text-lg leading-none">Mi biblioteca</span>
-      </div>
-      {records && (
+      {/* Top bar: library pill · active book title · EPUB count, aligned on one row */}
+      <div className="pointer-events-none absolute inset-x-4 top-4 z-20 grid grid-cols-[1fr_auto_1fr] items-center gap-4">
         <div
-          className={`absolute top-4 right-4 z-10 flex items-center rounded-2xl px-4 py-3 text-xs font-medium text-white/80 ${t.cardClass}`}
+          className={`pointer-events-auto flex items-center gap-2.5 justify-self-start rounded-2xl py-2 pr-4 pl-2 ${t.cardClass}`}
         >
-          {`${records.length} EPUB${records.length === 1 ? '' : 's'}`}
+          <span className={`flex h-8 w-8 items-center justify-center rounded-xl ${t.accentBadge}`}>
+            <Library className="h-4 w-4" strokeWidth={1.8} />
+          </span>
+          <span className="font-serif text-lg leading-none">Mi biblioteca</span>
         </div>
-      )}
+
+        <div
+          className={`min-w-0 max-w-[min(560px,46vw)] text-center transition-all duration-500 ${
+            activeTitle && !reading ? 'opacity-100' : '-translate-y-2 opacity-0'
+          }`}
+        >
+          {activeTitle && (
+            <div className={`rounded-2xl px-6 py-2.5 ${t.cardClass}`}>
+              <h1 className="truncate font-serif text-[22px] leading-tight font-normal">{activeTitle}</h1>
+              <p className="mt-0.5 truncate text-xs text-white/70">
+                Clic en el libro para abrirlo · arrastrá o usá la rueda para recorrer
+              </p>
+            </div>
+          )}
+        </div>
+
+        {records ? (
+          <div
+            className={`pointer-events-auto flex items-center justify-self-end rounded-2xl px-4 py-3 text-xs font-medium text-white/80 ${t.cardClass}`}
+          >
+            {`${records.length} EPUB${records.length === 1 ? '' : 's'}`}
+          </div>
+        ) : (
+          <span />
+        )}
+      </div>
 
       {error && (
         <div className="lib-glass glass-noise absolute bottom-16 left-1/2 z-30 -translate-x-1/2 rounded-xl px-4 py-2 text-xs text-rose-200">
@@ -179,6 +202,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ refreshKey, onEdit }) 
           onDownload={handleDownload}
           onDelete={handleDelete}
           onEdit={handleEdit}
+          onActiveChange={setActiveTitle}
+          onReadingChange={setReading}
         />
       )}
     </div>
@@ -190,9 +215,18 @@ interface BookShelf3DProps {
   onDownload: (id: string) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
+  onActiveChange: (title: string | null) => void;
+  onReadingChange: (reading: boolean) => void;
 }
 
-const BookShelf3D: React.FC<BookShelf3DProps> = ({ books, onDownload, onDelete, onEdit }) => {
+const BookShelf3D: React.FC<BookShelf3DProps> = ({
+  books,
+  onDownload,
+  onDelete,
+  onEdit,
+  onActiveChange,
+  onReadingChange,
+}) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
@@ -260,13 +294,16 @@ const BookShelf3D: React.FC<BookShelf3DProps> = ({ books, onDownload, onDelete, 
         setActiveIdx(active);
       }
 
+      // How open the currently opened book is (0..1): used to fade the rest of the shelf.
+      const openAmount = s.opened >= 0 ? s.openness[s.opened] : Math.max(0, ...s.openness);
+
       wrapperRefs.current.forEach((el, i) => {
         if (!el) return;
         const diff = i - s.current;
         const eo = smoothstep(Math.max(0, 1 - Math.abs(diff)));
         let x = positions[i] - cameraX + (1 - eo) * (spineWidths[i] / 2);
         let z = eo * 60;
-        let y = 0;
+        const y = 0;
         const rotateY = (1 - eo) * 90;
         const zIndex = Math.round(100 - Math.abs(diff) * 10);
         const scale = 1 + eo * 0.05;
@@ -277,9 +314,15 @@ const BookShelf3D: React.FC<BookShelf3DProps> = ({ books, onDownload, onDelete, 
         const cOpen = s.openness[i];
         const easeRise = smoothstep(Math.min(1, cOpen * 2));
         const easeSwing = smoothstep(Math.max(0, (cOpen - 0.5) * 2));
+        // Open in place: slide so the open spread is centered, come slightly forward.
         x += easeSwing * (OPEN_W / 2);
-        z += easeRise * 150;
-        y += easeRise * -120;
+        z += easeRise * 70;
+
+        const isOpenBook = s.opened === i || (s.opened === -1 && cOpen > 0.01);
+        const fade = isOpenBook ? 1 : 1 - smoothstep(Math.min(1, openAmount * 1.6));
+        el.style.opacity = fade.toFixed(3);
+        el.style.visibility = fade < 0.02 ? 'hidden' : 'visible';
+        el.style.pointerEvents = fade < 0.5 ? 'none' : 'auto';
 
         el.style.zIndex = String(zIndex);
         el.style.transform = `translateX(${x}px) translateY(${y}px) translateZ(${z}px) scale(${scale}) rotateZ(${rotZ}deg)`;
@@ -367,7 +410,14 @@ const BookShelf3D: React.FC<BookShelf3DProps> = ({ books, onDownload, onDelete, 
     setReading(false);
   };
 
-  const active = books[activeIdx];
+  const activeTitle = books[activeIdx]?.title ?? null;
+  useEffect(() => {
+    onActiveChange(activeTitle);
+  }, [activeTitle, onActiveChange]);
+  useEffect(() => {
+    onReadingChange(reading);
+  }, [reading, onReadingChange]);
+  useEffect(() => () => onActiveChange(null), [onActiveChange]);
 
   return (
     <div ref={rootRef} className="bc-root absolute inset-0 select-none">
@@ -385,14 +435,9 @@ const BookShelf3D: React.FC<BookShelf3DProps> = ({ books, onDownload, onDelete, 
         </div>
       </button>
 
-      <div className={`bc-header ${reading ? 'hidden' : ''}`}>
-        <div className={`bc-header-pill rounded-2xl ${getThemeTokens().cardClass}`}>
-          <h1 className="bc-title">{active?.title}</h1>
-          <p className="bc-subtitle">Clic en el libro para abrirlo · arrastrá o usá la rueda para recorrer</p>
-        </div>
-      </div>
-
       <div className="bc-scene">
+        {/* Soft white haze behind the books */}
+        <div className={`bc-haze ${reading ? 'reading' : ''}`} aria-hidden="true" />
         <div ref={trackRef} className="bc-track">
           {books.map((b, i) => {
             const sW = b.spineW;
@@ -501,23 +546,24 @@ const SHELF_CSS = `
   color: #fff;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
-.bc-header-pill { display: inline-block; max-width: min(640px, 86%); padding: 14px 28px; }
 .bc-root { --bc-text: #ffffff; cursor: grab; }
 .bc-root:active { cursor: grabbing; }
-.bc-header {
-  position: absolute; top: 9%; left: 0; width: 100%;
-  text-align: center; z-index: 10; pointer-events: none;
-  transition: opacity 0.5s ease, transform 0.5s ease;
+
+.bc-haze {
+  position: absolute; left: 50%; top: 50%;
+  width: min(1100px, 92%); height: 78%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center,
+    rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.7) 35%, rgba(255,255,255,0.25) 60%, rgba(255,255,255,0) 72%);
+  filter: blur(24px);
+  pointer-events: none;
+  transition: opacity 0.6s ease, transform 0.6s ease;
 }
-.bc-header.hidden { opacity: 0; transform: translateY(-10px); }
-.bc-title {
-  font-family: var(--font-serif); font-size: 24px; font-weight: 400; letter-spacing: -0.01em; line-height: 1.2;
-  margin: 0; color: var(--bc-text);
-}
-.bc-subtitle { margin: 4px 0 0; font-size: 13px; color: rgba(255,255,255,0.7); }
+.bc-haze.reading { opacity: 0.95; transform: translate(-50%, -50%) scale(1.08); }
 
 .bc-close {
-  position: absolute; top: 64px; right: 18px;
+  position: absolute; top: 96px; right: 18px;
   width: 44px; height: 44px;
   border-radius: 50%; cursor: pointer; z-index: 100;
   opacity: 0; pointer-events: none;
@@ -624,6 +670,6 @@ const SHELF_CSS = `
 }
 .bc-progress-bar { height: 100%; width: 0%; background: var(--bc-text); will-change: width; }
 @media (prefers-reduced-motion: reduce) {
-  .bc-header, .bc-close, .bc-line { transition: none !important; }
+  .bc-haze, .bc-close, .bc-line { transition: none !important; }
 }
 `;
