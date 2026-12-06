@@ -984,3 +984,61 @@ export async function extractAndRenderVisualsFromMarkdown(
     nextGenIndex: nextIdx,
   };
 }
+
+/**
+ * Turns a raster image returned by an image model (base64) into a generated
+ * ExtractedImage (PNG, longest side capped at 1600px).
+ */
+export async function rasterToGeneratedImage(
+  base64Data: string,
+  mimeType: string,
+  indexNumber: number,
+  caption?: string,
+): Promise<ExtractedImage | null> {
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => resolve(null);
+    el.src = `data:${mimeType || 'image/png'};base64,${base64Data}`;
+  });
+  if (!img) return null;
+
+  const MAX = 1600;
+  const iw = img.naturalWidth || 1024;
+  const ih = img.naturalHeight || 1024;
+  const scale = Math.min(1, MAX / Math.max(iw, ih));
+  const width = Math.round(iw * scale);
+  const height = Math.round(ih * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/png'),
+  );
+  if (!blob) return null;
+
+  const numStr = String(indexNumber).padStart(2, '0');
+  return {
+    id: `img_gen_${numStr}`,
+    tag: `[IMG_GEN_${numStr}]`,
+    pageNumber: 1,
+    x: 0,
+    y: 0,
+    yRatio: 0.5,
+    width,
+    height,
+    blob,
+    objectUrl: URL.createObjectURL(blob),
+    base64: await blobToBase64(blob),
+    mimeType: 'image/png',
+    selected: true,
+    source: 'ai-image',
+    caption: caption || 'Ilustración',
+  };
+}

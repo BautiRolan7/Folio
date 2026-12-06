@@ -7,6 +7,7 @@ import {
   Bold,
   BookImage,
   Bot,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -28,6 +29,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { readableTextColor } from '../lib/epub/cover';
+import {
+  DEFAULT_ILLUSTRATION_STYLE,
+  ILLUSTRATION_STYLES,
+  type IllustrationStyleId,
+  getIllustrationStyle,
+} from '../lib/ai/illustrationStyles';
 import type { AddVisualRequest, AgentEditRequest, AgentScope } from '../App';
 import { AgentPanel, type AgentTarget } from './AgentPanel';
 import { TocPanel } from './TocPanel';
@@ -54,7 +61,7 @@ interface EpubPreviewViewProps {
   onDeleteBlock: (chapterId: string, blockId: string) => void;
   onMoveBlock: (chapterId: string, blockId: string, dir: -1 | 1) => void;
   onUpdateImageCaption: (imageId: string, caption: string) => void;
-  onAddVisual: (req: AddVisualRequest) => Promise<void>;
+  onAddVisual: (req: AddVisualRequest) => Promise<string | void>;
   onAgentEdit: (req: AgentEditRequest, onProgress?: (msg: string) => void) => Promise<string>;
   onEditChapterBlocks: (
     chapterId: string,
@@ -263,6 +270,12 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
   const [selection, setSelection] = useState<SelectionInfo | null>(null);
   const [busyKind, setBusyKind] = useState<VisualKind | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
+  const [stylePickerOpen, setStylePickerOpen] = useState(false);
+  const [illustrationStyle, setIllustrationStyle] = useState<IllustrationStyleId>(
+    () =>
+      getIllustrationStyle(localStorage.getItem('folio.illustrationStyle') ?? DEFAULT_ILLUSTRATION_STYLE).id,
+  );
   const [captionDraft, setCaptionDraft] = useState<string>('');
   const articleRef = useRef<HTMLElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -374,18 +387,30 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
     setSelection(null);
   }, [safeChapterIdx, chapters]);
 
-  const runAddVisual = async (kind: VisualKind, info: SelectionInfo, file?: File) => {
+  useEffect(() => {
+    if (!selection) setStylePickerOpen(false);
+  }, [selection]);
+
+  const runAddVisual = async (
+    kind: VisualKind,
+    info: SelectionInfo,
+    file?: File,
+    style?: IllustrationStyleId,
+  ) => {
     setEditError(null);
+    setEditNotice(null);
     setBusyKind(kind);
     try {
-      await onAddVisual({
+      const notice = await onAddVisual({
         chapterId: info.chapterId,
         afterBlockId: info.blockId,
         kind,
         selectedText: info.text,
         contextText: info.context,
         file,
+        style,
       });
+      if (notice) setEditNotice(notice);
       window.getSelection()?.removeAllRanges();
       setSelection(null);
     } catch (err) {
@@ -402,7 +427,19 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
       fileInputRef.current?.click();
       return;
     }
+    if (kind === 'image') {
+      setStylePickerOpen((o) => !o);
+      return;
+    }
     void runAddVisual(kind, selection);
+  };
+
+  const handlePickIllustrationStyle = (id: IllustrationStyleId) => {
+    if (!selection || busyKind) return;
+    setIllustrationStyle(id);
+    localStorage.setItem('folio.illustrationStyle', id);
+    setStylePickerOpen(false);
+    void runAddVisual('image', selection, undefined, id);
   };
 
   const handleFileChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1227,15 +1264,26 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
               <li><strong className="text-white">Ctrl+Z</strong> deshace · <strong className="text-white">Ctrl+Shift+Z</strong> rehace</li>
             </ul>
 
-            {(busyKind || editError) && (
+            {(busyKind || editError || editNotice) && (
               <div className={`rounded-lg px-2.5 py-2 text-[11px] ${editError ? 'border border-red-500/40 bg-red-500/10 text-red-400' : t.cardSubtleClass}`}>
                 {busyKind ? (
                   <span className="inline-flex items-center gap-1.5">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    {busyKind === 'upload' ? 'Procesando imagen...' : busyKind === 'chart' ? 'Generando gráfico...' : 'Generando ilustración...'}
+                    {busyKind === 'upload'
+                      ? 'Procesando imagen...'
+                      : busyKind === 'chart'
+                        ? 'Generando gráfico...'
+                        : `Generando ilustración (${getIllustrationStyle(illustrationStyle).label})...`}
                   </span>
-                ) : (
+                ) : editError ? (
                   editError
+                ) : (
+                  <span className="flex items-start gap-1.5">
+                    <span className="flex-1">{editNotice}</span>
+                    <button type="button" onClick={() => setEditNotice(null)} aria-label="Cerrar aviso">
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
                 )}
               </div>
             )}
@@ -1360,9 +1408,9 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
 
       {/* ───────────── Center: the e-reader device ───────────── */}
       <div ref={stageRef} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden">
-        {(busyKind || editError) && panel !== 'edit' && (
+        {(busyKind || editError || editNotice) && panel !== 'edit' && (
           <div
-            className={`absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded-full px-3 py-1 text-[11px] shadow-lg ${
+            className={`absolute top-2 left-1/2 z-20 max-w-[min(560px,90%)] -translate-x-1/2 rounded-2xl px-3 py-1 text-[11px] shadow-lg ${
               editError ? 'bg-red-600 text-white' : t.cardClass
             }`}
           >
@@ -1372,8 +1420,14 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5">
-                {editError}
-                <button type="button" onClick={() => setEditError(null)}>
+                {editError ?? editNotice}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditError(null);
+                    setEditNotice(null);
+                  }}
+                >
                   <X className="h-3 w-3" />
                 </button>
               </span>
@@ -1811,11 +1865,15 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
             <button
               type="button"
               disabled={Boolean(busyKind) || !hasApiKey}
-              title={hasApiKey ? 'Generar una ilustración/esquema con IA sobre el texto marcado' : 'Requiere API Key de Gemini'}
+              title={hasApiKey ? 'Generar una ilustración con IA sobre el texto marcado (elegí un estilo)' : 'Requiere API Key de Gemini'}
               onClick={() => handleToolbarAction('image')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 disabled:opacity-40 ${t.secondaryBtn}`}
+              aria-expanded={stylePickerOpen}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 disabled:opacity-40 ${
+                stylePickerOpen ? t.pillActive : t.secondaryBtn
+              }`}
             >
               Ilustración IA
+              <ChevronDown className={`h-3 w-3 transition-transform ${stylePickerOpen ? 'rotate-180' : ''}`} />
             </button>
             <button
               type="button"
@@ -1826,6 +1884,38 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
             >
               <ImagePlus className="h-3.5 w-3.5" /> Subir imagen
             </button>
+
+            {stylePickerOpen && (
+              <div
+                role="menu"
+                aria-label="Estilo de la ilustración"
+                className={`absolute top-full right-0 mt-2 w-[340px] rounded-xl p-3 shadow-2xl ${t.cardClass}`}
+              >
+                <p className="mb-2 px-0.5 text-[11px] font-medium text-white/70">Elegí un estilo</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ILLUSTRATION_STYLES.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handlePickIllustrationStyle(st.id)}
+                      className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors ${
+                        st.id === illustrationStyle
+                          ? 'border-white/70 bg-white/15 text-white'
+                          : 'border-white/10 text-white/85 hover:border-white/40 hover:bg-white/10'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-6 w-6 shrink-0 rounded-md border border-white/25"
+                        style={{ background: st.swatch }}
+                      />
+                      <span className="truncate">{st.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>,
           document.body,
         )}

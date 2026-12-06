@@ -12,8 +12,10 @@ import {
   type ChartSpec,
   extractAndRenderVisualsFromMarkdown,
   renderChartSpecToImage,
+  rasterToGeneratedImage,
   renderSvgIllustrationToImage,
 } from './visualGenerator';
+import { getIllustrationStyle, type IllustrationStyleId } from './illustrationStyles';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
@@ -767,9 +769,79 @@ ${chunkText}
   };
 }
 
+/** Gemini image models, tried in order. Free-tier keys usually have 0 quota for all of them. */
+const IMAGE_MODELS = ['gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
+
 /**
- * Generates a single chart or SVG illustration for a passage the user selected
- * in the EPUB preview editor.
+ * Asks Gemini's image models for a raster illustration.
+ * Returns null (with the reason) when the key has no access, so callers can fall back.
+ */
+async function generateRasterIllustration(params: {
+  apiKey: string;
+  prompt: string;
+  signal?: AbortSignal;
+}): Promise<{ data: string; mimeType: string } | { error: string }> {
+  const { apiKey, prompt, signal } = params;
+  let lastError = 'Tu API Key no tiene acceso a los modelos de imagen de Gemini.';
+
+  for (const model of IMAGE_MODELS) {
+    if (signal?.aborted) throw new DOMException('Proceso cancelado por el usuario.', 'AbortError');
+    let res: Response;
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model,
+        )}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+          }),
+        },
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      lastError = 'No se pudo conectar con Gemini.';
+      continue;
+    }
+
+    if (!res.ok) {
+      try {
+        const errJson = await res.json();
+        if (errJson?.error?.message) lastError = String(errJson.error.message);
+      } catch {
+        // ignore
+      }
+      continue; // 404 (model missing), 429 (quota 0 on free tier), 403, 400…: try the next model
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const json: any = await res.json().catch(() => null);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const parts: any[] = json?.candidates?.[0]?.content?.parts ?? [];
+    const imgPart = parts.find((p) => p?.inlineData?.data || p?.inline_data?.data);
+    const inline = imgPart?.inlineData ?? imgPart?.inline_data;
+    if (inline?.data) {
+      return { data: String(inline.data), mimeType: String(inline.mimeType ?? inline.mime_type ?? 'image/png') };
+    }
+    lastError = 'El modelo de imagen no devolvió ninguna imagen.';
+  }
+  return { error: lastError };
+}
+
+export interface GeneratedVisual {
+  image: ExtractedImage;
+  /** Shown to the user when something worth knowing happened (e.g. vector fallback). */
+  notice?: string;
+}
+
+/**
+ * Generates a single chart or illustration for a passage the user selected
+ * in the EPUB preview editor. Illustrations use Gemini's image models when the key
+ * allows it and otherwise fall back to a styled SVG illustration.
  */
 export async function generateVisualForSelection(params: {
   apiKey: string;
@@ -778,8 +850,9 @@ export async function generateVisualForSelection(params: {
   selectedText: string;
   contextText?: string;
   indexNumber: number;
+  style?: IllustrationStyleId;
   signal?: AbortSignal;
-}): Promise<ExtractedImage> {
+}): Promise<GeneratedVisual> {
   const {
     apiKey,
     model = DEFAULT_GEMINI_MODEL,
@@ -787,6 +860,7 @@ export async function generateVisualForSelection(params: {
     selectedText,
     contextText,
     indexNumber,
+    style,
     signal,
   } = params;
 
@@ -795,6 +869,35 @@ export async function generateVisualForSelection(params: {
     throw new Error('Configurá tu API Key de Gemini para generar gráficos o ilustraciones con IA.');
   }
 
+  const styleDef = getIllustrationStyle(style);
+  const fragment = selectedText.trim();
+  const context = contextText?.trim();
+
+  // 1. Real illustration with an image model
+  let fallbackReason = '';
+  if (kind === 'image') {
+    const imagePrompt = `Create an illustration for a study book (EPUB) that visually represents the following passage. The passage is in Spanish; understand it and depict its key idea with concrete scenes, objects or metaphors — this must be an ILLUSTRATION, not a chart, graph, table or diagram of boxes.
+
+Style: ${styleDef.image}.
+Format: landscape 3:2, single coherent image, no borders or frames.
+Text: avoid text inside the image; if a label is truly essential, at most 1–3 short words in Spanish, spelled correctly.
+
+PASSAGE:
+"""${fragment}"""
+${context ? `\nCONTEXT (full paragraph):\n"""${context}"""` : ''}`;
+
+    const raster = await generateRasterIllustration({ apiKey: trimmedKey, prompt: imagePrompt, signal });
+    if ('data' in raster) {
+      const caption = fragment.length > 90 ? `${fragment.slice(0, 87).trim()}…` : fragment;
+      const rendered = await rasterToGeneratedImage(raster.data, raster.mimeType, indexNumber, caption);
+      if (rendered) return { image: { ...rendered, userAdded: true } };
+      fallbackReason = 'No se pudo leer la imagen generada.';
+    } else {
+      fallbackReason = raster.error;
+    }
+  }
+
+  // 2. Chart spec, or vector (SVG) illustration fallback via the text model
   const instructions =
     kind === 'chart'
       ? `Devolvé ÚNICAMENTE un objeto JSON válido (sin texto extra) con la especificación de UN gráfico explicativo para el fragmento seleccionado.
@@ -808,22 +911,25 @@ Reglas:
       : `Devolvé ÚNICAMENTE un objeto JSON válido (sin texto extra) con esta forma:
 { "caption": "Descripción breve", "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 600'>...</svg>" }
 
-Reglas para el SVG:
-- Esquema/diagrama limpio y autocontenido que ilustre el fragmento seleccionado.
-- Fondo blanco, trazos oscuros, textos cortos en español sin superponerse.
+Reglas para el SVG — tiene que ser una ILUSTRACIÓN, no un gráfico:
+- Dibujá una escena o metáfora visual concreta (personas, objetos, lugares, naturaleza, herramientas) que represente la idea central del fragmento.
+- PROHIBIDO: gráficos de barras/torta/líneas, tablas, diagramas de cajas y flechas, mapas conceptuales.
+- Estilo visual: ${styleDef.svg}.
+- Usá varias formas (path, circle, ellipse, rect redondeados), degradados (linearGradient/radialGradient) y capas para dar profundidad; que se vea rico y terminado, ocupando todo el lienzo con un fondo acorde al estilo.
+- Sin texto dentro del dibujo, salvo como máximo 1–3 palabras en español si son imprescindibles.
 - Usá comillas simples dentro del SVG para que el JSON sea válido.`;
 
-  const prompt = `Eres un editor visual académico. El usuario seleccionó un fragmento de su apunte de estudio y pidió ${
-    kind === 'chart' ? 'un gráfico explicativo' : 'una ilustración/esquema'
+  const prompt = `Eres ${kind === 'chart' ? 'un editor visual académico' : 'un ilustrador editorial'}. El usuario seleccionó un fragmento de su apunte de estudio y pidió ${
+    kind === 'chart' ? 'un gráfico explicativo' : 'una ilustración'
   } que lo represente.
 
 ${instructions}
 
 FRAGMENTO SELECCIONADO:
 ---
-${selectedText.trim()}
+${fragment}
 ---
-${contextText?.trim() ? `\nCONTEXTO (párrafo completo):\n---\n${contextText.trim()}\n---\n` : ''}`;
+${context ? `\nCONTEXTO (párrafo completo):\n---\n${context}\n---\n` : ''}`;
 
   const rawText = await callGeminiWithRetryAndFallback({
     apiKey: trimmedKey,
@@ -883,7 +989,15 @@ ${contextText?.trim() ? `\nCONTEXTO (párrafo completo):\n---\n${contextText.tri
   if (!rendered) {
     throw new Error('La IA no devolvió un visual válido para el fragmento seleccionado. Probá de nuevo o con otra selección.');
   }
-  return { ...rendered, userAdded: true };
+  return {
+    image: { ...rendered, userAdded: true },
+    notice:
+      kind === 'image'
+        ? `Se creó una ilustración vectorial: tu API Key no tiene acceso a los modelos de imagen de Gemini (requieren facturación activa en Google AI Studio).${
+            fallbackReason ? ` Detalle: ${fallbackReason}` : ''
+          }`
+        : undefined,
+  };
 }
 
 /**

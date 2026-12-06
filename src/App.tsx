@@ -21,6 +21,7 @@ import { type LibraryBook, newLibraryId, saveLibraryBook } from './lib/library/l
 import { importEpub } from './lib/epub/epubImporter';
 import { LibraryView } from './components/LibraryView';
 import { processPdfFile } from './lib/pdf/pdfProcessor';
+import type { IllustrationStyleId } from './lib/ai/illustrationStyles';
 import type {
   Chapter,
   ConversionConfig,
@@ -87,6 +88,8 @@ export type AddVisualRequest = {
   contextText?: string;
   file?: File;
   caption?: string;
+  /** Visual style for AI illustrations. */
+  style?: IllustrationStyleId;
 };
 
 export type AgentScope = 'selection' | 'chapter' | 'document';
@@ -624,8 +627,9 @@ export function App() {
     return `Se modificó la selección (${b - a + 1} bloque${b > a ? 's' : ''}).`;
   };
 
-  const handleAddVisual = async (req: AddVisualRequest): Promise<void> => {
+  const handleAddVisual = async (req: AddVisualRequest): Promise<string | void> => {
     let image: ExtractedImage;
+    let notice: string | undefined;
     if (req.kind === 'upload') {
       if (!req.file) throw new Error('No se seleccionó ninguna imagen.');
       image = await createUserImageFromFile(
@@ -634,14 +638,17 @@ export function App() {
         req.caption,
       );
     } else {
-      image = await generateVisualForSelection({
+      const generated = await generateVisualForSelection({
         apiKey,
         model: geminiModel,
         kind: req.kind,
         selectedText: req.selectedText,
         contextText: req.contextText,
         indexNumber: nextImageIndex(allImages, 'img_gen_'),
+        style: req.style,
       });
+      image = generated.image;
+      notice = generated.notice;
       if (req.caption?.trim()) image = { ...image, caption: req.caption.trim() };
     }
 
@@ -659,6 +666,7 @@ export function App() {
       next.splice(idx >= 0 ? idx + 1 : next.length, 0, newBlock);
       return next;
     });
+    return notice;
   };
 
   const handleSetCover = async (file: File) => {
