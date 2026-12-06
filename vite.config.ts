@@ -2,6 +2,9 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+// Node's process.env, typed locally so the config type-checks without @types/node.
+declare const process: { env: Record<string, string | undefined> };
+
 /**
  * Link previews (WhatsApp, Facebook, X…) need ABSOLUTE https URLs for og:image / og:url.
  * Resolved at build time from SITE_URL, or Vercel's system env vars
