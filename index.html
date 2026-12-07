@@ -49,6 +49,18 @@
         background: #000;
         transition: opacity 0.6s ease, visibility 0.6s ease;
       }
+      /* Same look as the link preview card (og-image): grey dot grid fading to black at the center */
+      #folio-splash::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(circle, rgba(205, 205, 205, 0.8) 1.3px, transparent 1.9px);
+        background-size: 13px 13px;
+        background-position: center;
+        -webkit-mask-image: radial-gradient(ellipse 40% 36% at 50% 50%, transparent 0%, rgba(0, 0, 0, 0.45) 40%, #000 90%);
+        mask-image: radial-gradient(ellipse 40% 36% at 50% 50%, transparent 0%, rgba(0, 0, 0, 0.45) 40%, #000 90%);
+        pointer-events: none;
+      }
       #folio-splash.done {
         opacity: 0;
         visibility: hidden;
