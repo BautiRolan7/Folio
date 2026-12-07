@@ -143,14 +143,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ refreshKey, onEdit }) 
 
         <div
           className={`min-w-0 max-w-[min(560px,46vw)] text-center transition-all duration-500 ${
-            activeTitle && !reading ? 'opacity-100' : '-translate-y-2 opacity-0'
+            activeTitle ? 'opacity-100' : '-translate-y-2 opacity-0'
           }`}
         >
           {activeTitle && (
             <div className={`rounded-2xl px-6 py-2.5 ${t.cardClass}`}>
               <h1 className="truncate font-serif text-[22px] leading-tight font-normal">{activeTitle}</h1>
               <p className="mt-0.5 truncate text-xs text-white/70">
-                Clic en el libro para abrirlo · arrastrá o usá la rueda para recorrer
+                {reading
+                  ? 'Editá, descargá o eliminá el libro · tocá la X para cerrarlo'
+                  : 'Clic en el libro para abrirlo · arrastrá o usá la rueda para recorrer'}
               </p>
             </div>
           )}
@@ -596,6 +598,9 @@ const SHELF_CSS = `
 .bc-hinge {
   position: absolute; width: 240px; height: 100%; top: 0; left: 0;
   transform-origin: left center; transform-style: preserve-3d; will-change: transform;
+  /* The hinge only carries the two cover faces: it must stay 3D and never hide itself,
+     otherwise the inside of the cover disappears once it swings past 90°. */
+  overflow: visible; backface-visibility: visible;
 }
 .bc-front { width: 100%; height: 100%; top: 0; left: 0; }
 .bc-inside {
