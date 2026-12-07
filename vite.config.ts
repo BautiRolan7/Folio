@@ -7,15 +7,13 @@ declare const process: { env: Record<string, string | undefined> };
 
 /**
  * Link previews (WhatsApp, Facebook, X…) need ABSOLUTE https URLs for og:image / og:url.
- * Resolved at build time from SITE_URL, or Vercel's system env vars
- * (VERCEL_PROJECT_PRODUCTION_URL for the production domain, VERCEL_URL for previews).
+ * Resolved at build time: SITE_URL if set, otherwise the public production domain.
+ * (Vercel's VERCEL_PROJECT_PRODUCTION_URL is not used: it can keep pointing to an old domain.)
  */
+const PRODUCTION_SITE = 'https://folioconv.vercel.app';
+
 function siteUrlPlugin(): Plugin {
-  const host =
-    process.env.SITE_URL ||
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-    process.env.VERCEL_URL ||
-    '';
+  const host = process.env.SITE_URL || PRODUCTION_SITE;
   const siteUrl = host ? (host.startsWith('http') ? host : `https://${host}`).replace(/\/+$/, '') : '';
   return {
     name: 'folio-site-url',
