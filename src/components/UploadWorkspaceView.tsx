@@ -3,6 +3,7 @@ import { AlertCircle, FileText, FileUp, Trash2 } from 'lucide-react';
 import { getThemeTokens } from '../lib/theme';
 import { ShinyBorder } from './ui/shiny-border';
 import type { ParsedPdfDocument, PdfProgressState, VisualTheme } from '../types/studio';
+import type { PdfPageLayout } from '../lib/pdf/pdfProcessor';
 
 let logoIntroPlayed = false;
 
@@ -13,7 +14,15 @@ interface UploadWorkspaceViewProps {
   errorMsg: string | null;
   onFileSelected: (file: File) => void;
   onReset: () => void;
+  pdfLayout: PdfPageLayout;
+  onPdfLayoutChange: (layout: PdfPageLayout) => void;
 }
+
+const LAYOUT_OPTIONS: Array<{ id: PdfPageLayout; label: string; hint: string }> = [
+  { id: 'auto', label: 'Automático', hint: 'Detecta solo si cada hoja tiene una o dos páginas' },
+  { id: 'single', label: 'Página simple', hint: 'Una página por hoja' },
+  { id: 'double', label: 'Doble página', hint: 'Libro abierto: dos páginas por hoja (izquierda y después derecha)' },
+];
 
 /**
  * Home: only the drop zone. The step bar appears above it once a PDF is loaded.
@@ -25,6 +34,8 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
   errorMsg,
   onFileSelected,
   onReset,
+  pdfLayout,
+  onPdfLayoutChange,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -127,6 +138,28 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
           </button>
         </div>
 
+        {/* Page layout of the PDF */}
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 px-1">
+          <span className="text-[11px] text-white/65">Formato del PDF:</span>
+          <div className="inline-flex rounded-xl border border-white/20 bg-black/20 p-0.5">
+            {LAYOUT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.hint}
+                disabled={isProcessing}
+                onClick={() => opt.id !== pdfLayout && onPdfLayoutChange(opt.id)}
+                aria-pressed={opt.id === pdfLayout}
+                className={`rounded-lg px-3 py-1 text-[11px] transition-colors disabled:opacity-50 ${
+                  opt.id === pdfLayout ? t.pillActive : t.pillInactive
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {isProcessing && (
           <div className="mt-3 px-1">
             <div className="mb-1.5 flex items-center justify-between gap-4 text-xs text-white">
@@ -160,16 +193,17 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
             <p>
               {parsedPdf.scannedPagesWithoutOcr!.length === 1 ? 'Una página está escaneada' : `${parsedPdf.scannedPagesWithoutOcr!.length} páginas están escaneadas`}{' '}
-              (son imágenes, sin texto) y no se pudieron leer. Configurá tu API Key de Gemini (ícono de la llave) y
-              volvé a cargar el PDF para transcribirlas.
+              (son imágenes, sin texto) y no se pudieron leer: el reconocimiento de texto necesita descargar su
+              diccionario de español la primera vez. Revisá tu conexión y volvé a cargar el PDF.
             </p>
           </div>
         )}
 
         {parsedPdf && !isProcessing && (parsedPdf.ocrPages?.length ?? 0) > 0 && (
           <p className="mt-3 px-1 text-[11px] text-white/65">
-            Se leyó el texto escaneado de {parsedPdf.ocrPages!.length} página
-            {parsedPdf.ocrPages!.length === 1 ? '' : 's'} con IA (incluye hojas con dos páginas).
+            Se reconoció el texto escaneado de {parsedPdf.ocrPages!.length} hoja
+            {parsedPdf.ocrPages!.length === 1 ? '' : 's'} en tu navegador, sin IA. Si el orden no es correcto,
+            probá cambiar el formato a «Doble página» o «Página simple».
           </p>
         )}
 

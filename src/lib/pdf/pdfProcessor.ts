@@ -8,6 +8,15 @@ import type {
   PdfProgressState,
 } from '../../types/studio';
 
+import {
+  type PxRect,
+  cropCanvas,
+  detectPictureRegions,
+  findSpreadGutter,
+  ocrCanvas,
+  releaseOcr,
+} from './scanOcr';
+
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 type Matrix6 = [number, number, number, number, number, number];
@@ -631,56 +640,98 @@ function boxesOverlapSignificantly(
   return interArea / Math.min(aArea, bArea) > 0.55;
 }
 
+/** How pages are laid out in the PDF. */
+export type PdfPageLayout = 'auto' | 'single' | 'double';
+
 export interface ProcessPdfOptions {
   /**
-   * Reads the text of a scanned page (rendered as JPEG, base64 without prefix).
-   * Return the transcription (blank-line separated paragraphs, `#`/`##` headings), or null
-   * when the page has no readable text (a real picture). Without it, scans stay as images.
+   * 'double': every sheet holds two book pages side by side (read left page, then right).
+   * 'single': one page per sheet. 'auto': decide per sheet (landscape scans are split).
    */
-  ocrPage?: (jpegBase64: string, pageNum: number) => Promise<string | null>;
+  layout?: PdfPageLayout;
 }
 
-/** Renders a PDF page to a JPEG (base64, no data: prefix) for OCR. */
-async function renderPageToJpeg(page: pdfjsLib.PDFPageProxy): Promise<string | null> {
+/** Renders a PDF page to a canvas (longest side ≈ 2200px) for OCR / picture detection. */
+async function renderPageCanvas(
+  page: pdfjsLib.PDFPageProxy,
+): Promise<{ canvas: HTMLCanvasElement; viewport: pdfjsLib.PageViewport } | null> {
   const base = page.getViewport({ scale: 1 });
-  const scale = Math.min(2.5, 2000 / Math.max(base.width, base.height));
+  const scale = Math.min(3, 2200 / Math.max(base.width, base.height));
   const viewport = page.getViewport({ scale });
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(viewport.width);
   canvas.height = Math.round(viewport.height);
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvasContext: ctx, viewport }).promise;
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-  return dataUrl.slice(dataUrl.indexOf(',') + 1);
+  return { canvas, viewport };
 }
 
-/** Turns an OCR transcription into document blocks for one page. */
-function ocrTextToBlocks(text: string, pageNumber: number, nextId: () => string): DocumentBlock[] {
-  const out: DocumentBlock[] = [];
-  const paragraphs = text
-    .replace(/\r\n/g, '\n')
-    .split(/\n\s*\n/)
-    .map((para) => para.trim())
-    .filter(Boolean);
-  for (const para of paragraphs) {
-    const heading = /^(#{1,3})\s+(.+)$/s.exec(para);
-    const joined = (heading ? heading[2] : para)
-      .replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])-\n([a-záéíóúüñ])/g, '$1$2')
-      .replace(/\s*\n\s*/g, ' ')
-      .trim();
-    if (!joined) continue;
-    const isList = !heading && /^([-•*]|\d+[.)])\s+/.test(joined);
-    out.push({
-      id: nextId(),
-      type: heading ? (heading[1].length === 1 ? 'h1' : 'h2') : isList ? 'list-item' : 'p',
-      text: isList ? joined.replace(/^([-•*])\s+/, '') : joined,
-      pageNumber,
-    });
+async function canvasToPng(canvas: HTMLCanvasElement): Promise<{ blob: Blob; base64: string } | null> {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+  if (!blob) return null;
+  return { blob, base64: await blobToBase64(blob) };
+}
+
+type ScanItem =
+  | { kind: 'text'; type: DocumentBlock['type']; text: string }
+  | { kind: 'img'; canvas: HTMLCanvasElement };
+
+/**
+ * Reads a scanned sheet locally: splits two-page spreads, OCRs each page and cuts out the
+ * pictures (areas with ink that isn't text). Items come in reading order.
+ */
+async function readScannedSheet(canvas: HTMLCanvasElement, split: boolean): Promise<ScanItem[]> {
+  const halves: HTMLCanvasElement[] = [];
+  if (split) {
+    const gutter = findSpreadGutter(canvas);
+    halves.push(cropCanvas(canvas, { x: 0, y: 0, w: gutter, h: canvas.height }));
+    halves.push(cropCanvas(canvas, { x: gutter, y: 0, w: canvas.width - gutter, h: canvas.height }));
+  } else {
+    halves.push(canvas);
   }
-  return out;
+
+  const items: ScanItem[] = [];
+  for (const half of halves) {
+    const ocr = await ocrCanvas(half);
+    const pictures = detectPictureRegions(half, ocr.wordBoxes);
+
+    const heights = ocr.paragraphs.map((p) => p.lineHeight).sort((a, b) => a - b);
+    const bodyH = heights.length ? heights[Math.floor(heights.length / 2)] : 0;
+
+    const placed: Array<{ y: number; item: ScanItem }> = [];
+    for (const para of ocr.paragraphs) {
+      // Drop text read inside a picture (labels, textures) and lone page numbers.
+      const insidePic = pictures.some(
+        (pic) =>
+          para.bbox.x >= pic.x - 4 &&
+          para.bbox.y >= pic.y - 4 &&
+          para.bbox.x + para.bbox.w <= pic.x + pic.w + 4 &&
+          para.bbox.y + para.bbox.h <= pic.y + pic.h + 4,
+      );
+      if (insidePic || isStandalonePageNumber(para.text)) continue;
+      const ratio = bodyH > 0 ? para.lineHeight / bodyH : 1;
+      const short = para.text.length < 160;
+      const type: DocumentBlock['type'] =
+        short && ratio >= 1.7 ? 'h1' : short && ratio >= 1.3 ? 'h2' : isListLine(para.text) ? 'list-item' : 'p';
+      placed.push({ y: para.bbox.y, item: { kind: 'text', type, text: para.text } });
+    }
+    for (const pic of pictures) {
+      const pad = 6;
+      const rect: PxRect = {
+        x: Math.max(0, pic.x - pad),
+        y: Math.max(0, pic.y - pad),
+        w: Math.min(half.width - Math.max(0, pic.x - pad), pic.w + pad * 2),
+        h: Math.min(half.height - Math.max(0, pic.y - pad), pic.h + pad * 2),
+      };
+      placed.push({ y: pic.y, item: { kind: 'img', canvas: cropCanvas(half, rect) } });
+    }
+    placed.sort((a, b) => a.y - b.y);
+    items.push(...placed.map((p) => p.item));
+  }
+  return items;
 }
 
 export async function processPdfFile(
@@ -707,8 +758,38 @@ export async function processPdfFile(
 
   let imageCounter = 0;
   const pageColumnCuts = new Map<number, number[]>();
-  const pageOcrText = new Map<number, string>();
+  const pageScanItems = new Map<number, Array<{ kind: 'text'; type: DocumentBlock['type']; text: string } | { kind: 'img'; image: ExtractedImage }>>();
   const scannedPagesWithoutOcr: number[] = [];
+  const layout = options.layout ?? 'auto';
+
+  const makeImage = async (
+    canvas: HTMLCanvasElement,
+    pageNum: number,
+    x: number,
+    y: number,
+    yRatio: number,
+  ): Promise<ExtractedImage | null> => {
+    const png = await canvasToPng(canvas);
+    if (!png) return null;
+    imageCounter++;
+    const num = String(imageCounter).padStart(2, '0');
+    return {
+      id: `img_${num}`,
+      tag: `[IMG_${num}]`,
+      pageNumber: pageNum,
+      x,
+      y,
+      yRatio,
+      width: canvas.width,
+      height: canvas.height,
+      blob: png.blob,
+      objectUrl: URL.createObjectURL(png.blob),
+      base64: png.base64,
+      mimeType: 'image/png',
+      selected: true,
+      source: 'pdf',
+    };
+  };
 
   for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
     onProgress({
@@ -948,37 +1029,81 @@ export async function processPdfFile(
       });
     }
 
-    // A full-page image is a scan. With a text layer on top it's just the background: drop it.
-    // Without text, read it with OCR; only a page with no readable text is kept as a picture.
+    // A full-page image is a scan.
+    // - Without a text layer: read it locally (OCR) and cut out its real pictures.
+    // - With a text layer (already OCR'd PDF): keep the text, cut out only the pictures.
     const textChars = rawSpans.reduce((acc, sp) => acc + sp.str.trim().length, 0);
     if (pageScanCandidates.length > 0) {
-      let keepAsImage = false;
-      if (textChars < 20) {
-        if (options.ocrPage) {
-          onProgress({
-            stage: 'text',
-            currentPage: pageNum,
-            totalPages,
-            message: `Leyendo el texto escaneado de la página ${pageNum} de ${totalPages}...`,
-            percent: Math.round(8 + (pageNum / totalPages) * 72),
-          });
-          try {
-            const jpeg = await renderPageToJpeg(page);
-            const ocr = jpeg ? await options.ocrPage(jpeg, pageNum) : null;
-            if (ocr && ocr.trim().length >= 20) pageOcrText.set(pageNum, ocr.trim());
-            else keepAsImage = true; // no readable text: a real picture
-          } catch {
-            // OCR failed (quota, network…): keep the scan so no content is lost, and report it.
-            keepAsImage = true;
-            scannedPagesWithoutOcr.push(pageNum);
+      let keepScans = false;
+      onProgress({
+        stage: 'text',
+        currentPage: pageNum,
+        totalPages,
+        message:
+          textChars < 20
+            ? `Reconociendo el texto escaneado de la página ${pageNum} de ${totalPages}...`
+            : `Buscando imágenes en la página escaneada ${pageNum} de ${totalPages}...`,
+        percent: Math.round(8 + (pageNum / totalPages) * 72),
+      });
+      try {
+        const rendered = await renderPageCanvas(page);
+        if (!rendered) throw new Error('render');
+        const { canvas, viewport } = rendered;
+        const toPdf = (px: number, py: number) => viewport.convertToPdfPoint(px, py) as [number, number];
+
+        if (textChars < 20) {
+          const split =
+            layout === 'double' || (layout === 'auto' && canvas.width > canvas.height * 1.15);
+          const sheetItems = await readScannedSheet(canvas, split);
+          const textLen = sheetItems.reduce((acc, it) => acc + (it.kind === 'text' ? it.text.length : 0), 0);
+          if (textLen < 20 && !sheetItems.some((it) => it.kind === 'img')) {
+            keepScans = true; // nothing readable and no distinct picture: keep the whole sheet
+          } else {
+            const out: Array<{ kind: 'text'; type: DocumentBlock['type']; text: string } | { kind: 'img'; image: ExtractedImage }> = [];
+            for (const it of sheetItems) {
+              if (it.kind === 'text') {
+                out.push(it);
+              } else {
+                const img = await makeImage(it.canvas, pageNum, 0, 0, 0.5);
+                if (img) {
+                  images.push(img);
+                  out.push({ kind: 'img', image: img });
+                }
+              }
+            }
+            pageScanItems.set(pageNum, out);
           }
         } else {
-          keepAsImage = true;
-          scannedPagesWithoutOcr.push(pageNum);
+          // Text layer present: mask its words and keep only the pictures of the scan.
+          const textBoxes: PxRect[] = rawSpans.map((sp) => {
+            const [ax, ay] = viewport.convertToViewportPoint(sp.x, sp.y + sp.fontSize) as [number, number];
+            const [bx, by] = viewport.convertToViewportPoint(spanRight(sp), sp.y - sp.fontSize * 0.25) as [number, number];
+            return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) };
+          });
+          for (const pic of detectPictureRegions(canvas, textBoxes)) {
+            const [pdfX, pdfTop] = toPdf(pic.x, pic.y);
+            const [, pdfBottom] = toPdf(pic.x, pic.y + pic.h);
+            const anchorY = pdfBottom + (pdfTop - pdfBottom) * 0.55;
+            const img = await makeImage(
+              cropCanvas(canvas, pic),
+              pageNum,
+              pdfX,
+              anchorY,
+              pageHeight > 0 ? (anchorY - pageBottom) / pageHeight : 0.5,
+            );
+            if (img) {
+              images.push(img);
+              pageImgs.push(img);
+            }
+          }
         }
+      } catch {
+        // OCR engine unavailable (e.g. offline on first use): keep the scan so nothing is lost.
+        keepScans = true;
+        if (textChars < 20) scannedPagesWithoutOcr.push(pageNum);
       }
       for (const scan of pageScanCandidates) {
-        if (keepAsImage) {
+        if (keepScans) {
           images.push(scan);
           pageImgs.push(scan);
         } else {
@@ -989,7 +1114,10 @@ export async function processPdfFile(
 
     // Two-page spreads / multi-column pages: read each column top-to-bottom, left to right.
     const pageLeft = viewBox[0];
-    const cuts = detectColumnCuts(rawSpans, pageLeft, pageLeft + pageWidth);
+    let cuts = detectColumnCuts(rawSpans, pageLeft, pageLeft + pageWidth);
+    if (layout === 'double' && !cuts.some((c) => Math.abs(c - (pageLeft + pageWidth / 2)) < pageWidth * 0.12)) {
+      cuts = [...cuts, pageLeft + pageWidth / 2].sort((a, b) => a - b);
+    }
     pageColumnCuts.set(pageNum, cuts);
     const spansByColumn: RawSpan[][] = Array.from({ length: cuts.length + 1 }, () => []);
     for (const sp of rawSpans) {
@@ -1000,6 +1128,8 @@ export async function processPdfFile(
     );
     allPagesLines.push(lines);
   }
+
+  void releaseOcr();
 
   onProgress({
     stage: 'cleaning',
@@ -1049,18 +1179,38 @@ export async function processPdfFile(
 
     const startIndex = blocks.length;
 
-    const ocrText = pageOcrText.get(pageNum);
-    if (ocrText) {
-      for (const image of pageImgs) {
+    const scanItems = pageScanItems.get(pageNum);
+    if (scanItems) {
+      for (const it of scanItems) {
         blockCounter++;
-        blocks.push({ id: `blk_${blockCounter}`, type: 'image', text: image.tag, imageId: image.id, pageNumber: pageNum });
+        if (it.kind === 'img') {
+          blocks.push({ id: `blk_${blockCounter}`, type: 'image', text: it.image.tag, imageId: it.image.id, pageNumber: pageNum });
+          continue;
+        }
+        // Last text block of this sheet (skipping pictures in between)
+        let prev: DocumentBlock | undefined;
+        for (let k = blocks.length - 1; k >= startIndex; k--) {
+          if (blocks[k].type !== 'image') {
+            prev = blocks[k];
+            break;
+          }
+        }
+        // A sentence that runs from one page of the spread (or column) into the next
+        if (
+          it.type === 'p' &&
+          prev &&
+          prev.type === 'p' &&
+          prev.pageNumber === pageNum &&
+          !/[.!?:»"')\]]$/.test(prev.text.trim()) &&
+          /^[a-záéíóúüñ,;(]/.test(it.text)
+        ) {
+          prev.text = shouldDehyphenate(prev.text, it.text)
+            ? prev.text.slice(0, -1) + it.text
+            : `${prev.text} ${it.text}`;
+          continue;
+        }
+        blocks.push({ id: `blk_${blockCounter}`, type: it.type, text: it.text, pageNumber: pageNum });
       }
-      blocks.push(
-        ...ocrTextToBlocks(ocrText, pageNum, () => {
-          blockCounter++;
-          return `blk_${blockCounter}`;
-        }),
-      );
       pageRanges.push({ pageNumber: pageNum, startIndex, endIndex: blocks.length });
       continue;
     }
@@ -1243,7 +1393,7 @@ export async function processPdfFile(
     images,
     blocks: mergedBlocks,
     pageRanges: finalPageRanges,
-    ocrPages: [...pageOcrText.keys()],
+    ocrPages: [...pageScanItems.keys()],
     scannedPagesWithoutOcr,
   };
 }

@@ -10,7 +10,6 @@ import {
   DEFAULT_GEMINI_MODEL,
   generateVisualForSelection,
   processDocumentWithConfig,
-  transcribeScannedPage,
   rewriteMarkdownWithInstruction,
 } from './lib/ai/geminiSummarizer';
 import { buildChaptersFromBlocks, countChapterWords } from './lib/document/chapterBuilder';
@@ -21,7 +20,7 @@ import { type CoverImage, prepareCoverFromFile, renderColorCover } from './lib/e
 import { type LibraryBook, newLibraryId, saveLibraryBook } from './lib/library/libraryStore';
 import { importEpub } from './lib/epub/epubImporter';
 import { LibraryView } from './components/LibraryView';
-import { processPdfFile } from './lib/pdf/pdfProcessor';
+import { type PdfPageLayout, processPdfFile } from './lib/pdf/pdfProcessor';
 import type { IllustrationStyleId } from './lib/ai/illustrationStyles';
 import type {
   Chapter,
@@ -111,6 +110,11 @@ export function App() {
   const theme: VisualTheme = 'dusk-glass';
   const studioTitle = localStorage.getItem(LS_STUDIO_TITLE) || 'FOLIO // EPUB Studio';
 
+  const [pdfLayout, setPdfLayout] = useState<PdfPageLayout>(() => {
+    const saved = localStorage.getItem('folio.pdfLayout');
+    return saved === 'single' || saved === 'double' ? saved : 'auto';
+  });
+  const lastPdfFileRef = useRef<File | null>(null);
   const [apiKey, setApiKey] = useState<string>(() => {
     return localStorage.getItem(LS_API_KEY) || '';
   });
@@ -256,7 +260,8 @@ export function App() {
     setRedoSize(0);
   };
 
-  const handlePdfSelected = async (file: File) => {
+  const handlePdfSelected = async (file: File, layout: PdfPageLayout = pdfLayout) => {
+    lastPdfFileRef.current = file;
     clearHistory();
     libraryIdRef.current = newLibraryId();
     libraryCreatedRef.current = Date.now();
@@ -279,13 +284,7 @@ export function App() {
     });
 
     try {
-      const key = apiKey.trim();
-      const result = await processPdfFile(file, setPdfProgress, {
-        // Scanned pages (no text layer) are read with Gemini vision when a key is configured.
-        ocrPage: key
-          ? (jpegBase64) => transcribeScannedPage({ apiKey: key, model: geminiModel, jpegBase64 })
-          : undefined,
-      });
+      const result = await processPdfFile(file, setPdfProgress, { layout });
       setParsedPdf(result);
 
       const cleanTitle = cleanTitleFromFilename(file.name);
@@ -983,8 +982,15 @@ export function App() {
                 parsedPdf={parsedPdf}
                 progress={pdfProgress}
                 errorMsg={pdfError}
-                onFileSelected={handlePdfSelected}
+                onFileSelected={(file) => void handlePdfSelected(file)}
                 onReset={handleReset}
+                pdfLayout={pdfLayout}
+                onPdfLayoutChange={(layout) => {
+                  setPdfLayout(layout);
+                  localStorage.setItem('folio.pdfLayout', layout);
+                  // Re-read the loaded PDF with the new layout
+                  if (lastPdfFileRef.current) void handlePdfSelected(lastPdfFileRef.current, layout);
+                }}
               />
             )}
 
