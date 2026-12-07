@@ -10,6 +10,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   generateVisualForSelection,
   processDocumentWithConfig,
+  transcribeScannedPage,
   rewriteMarkdownWithInstruction,
 } from './lib/ai/geminiSummarizer';
 import { buildChaptersFromBlocks, countChapterWords } from './lib/document/chapterBuilder';
@@ -278,7 +279,13 @@ export function App() {
     });
 
     try {
-      const result = await processPdfFile(file, setPdfProgress);
+      const key = apiKey.trim();
+      const result = await processPdfFile(file, setPdfProgress, {
+        // Scanned pages (no text layer) are read with Gemini vision when a key is configured.
+        ocrPage: key
+          ? (jpegBase64) => transcribeScannedPage({ apiKey: key, model: geminiModel, jpegBase64 })
+          : undefined,
+      });
       setParsedPdf(result);
 
       const cleanTitle = cleanTitleFromFilename(file.name);

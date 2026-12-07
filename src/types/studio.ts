@@ -67,6 +67,10 @@ export interface ParsedPdfDocument {
   images: ExtractedImage[];
   blocks: DocumentBlock[];
   pageRanges: PageBlockRange[];
+  /** Scanned pages (no text layer) whose text was read with OCR. */
+  ocrPages?: number[];
+  /** Scanned pages that could not be read (no OCR available): kept as images. */
+  scannedPagesWithoutOcr?: number[];
 }
 
 export interface PdfProgressState {

@@ -155,6 +155,24 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
           </div>
         )}
 
+        {parsedPdf && !isProcessing && (parsedPdf.scannedPagesWithoutOcr?.length ?? 0) > 0 && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber-300/40 bg-amber-400/15 px-4 py-3 text-xs text-amber-50">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" />
+            <p>
+              {parsedPdf.scannedPagesWithoutOcr!.length === 1 ? 'Una página está escaneada' : `${parsedPdf.scannedPagesWithoutOcr!.length} páginas están escaneadas`}{' '}
+              (son imágenes, sin texto) y no se pudieron leer. Configurá tu API Key de Gemini (ícono de la llave) y
+              volvé a cargar el PDF para transcribirlas.
+            </p>
+          </div>
+        )}
+
+        {parsedPdf && !isProcessing && (parsedPdf.ocrPages?.length ?? 0) > 0 && (
+          <p className="mt-3 px-1 text-[11px] text-white/65">
+            Se leyó el texto escaneado de {parsedPdf.ocrPages!.length} página
+            {parsedPdf.ocrPages!.length === 1 ? '' : 's'} con IA (incluye hojas con dos páginas).
+          </p>
+        )}
+
         {parsedPdf && !isProcessing && (
           <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs text-white/80">
             <span className="truncate">

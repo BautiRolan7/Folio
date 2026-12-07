@@ -237,6 +237,81 @@ interface TextLine {
   yRatio: number;
   fontSize: number;
   isNoise?: boolean;
+  /** Reading column within the page (0 = leftmost). Two-page spreads / multi-column layouts. */
+  column: number;
+}
+
+/** Horizontal extent of a span; estimates it when the PDF reports no width (common in OCR layers). */
+function spanRight(span: RawSpan): number {
+  const w = span.width > 0 ? span.width : span.str.length * span.fontSize * 0.5;
+  return span.x + w;
+}
+
+/**
+ * Finds vertical gutters that split a page into reading columns: the gap between the two
+ * pages of a scanned spread, or between text columns. Returns the x of each cut, ascending.
+ * A gutter is a vertical strip in the middle band of the region that (almost) no text crosses,
+ * with a substantial amount of text on both sides. Splits recursively (spread of 2-column pages).
+ */
+function detectColumnCuts(spans: RawSpan[], x0: number, x1: number, depth = 0): number[] {
+  const width = x1 - x0;
+  const textSpans = spans.filter((sp) => sp.str.trim().length > 0);
+  if (depth > 2 || width < 120 || textSpans.length < 12) return [];
+
+  const BIN = 2;
+  const nBins = Math.max(1, Math.ceil(width / BIN));
+  const crossing = new Array<number>(nBins).fill(0);
+  for (const sp of textSpans) {
+    const a = Math.max(0, Math.floor((sp.x - x0) / BIN));
+    const b = Math.min(nBins - 1, Math.floor((spanRight(sp) - x0) / BIN));
+    for (let i = a; i <= b; i++) crossing[i]++;
+  }
+
+  // Tolerate a few spans crossing the gutter (e.g. a centered title or running header).
+  const tolerance = Math.max(1, Math.floor(textSpans.length * 0.03));
+  const minGap = Math.max(8, width * 0.025);
+  const lo = Math.floor((width * 0.2) / BIN);
+  const hi = Math.ceil((width * 0.8) / BIN);
+
+  let best: { start: number; end: number } | null = null;
+  let runStart = -1;
+  for (let i = lo; i <= hi + 1; i++) {
+    const free = i <= hi && crossing[i] <= tolerance;
+    if (free && runStart < 0) runStart = i;
+    if (!free && runStart >= 0) {
+      const run = { start: runStart, end: i - 1 };
+      if (!best || run.end - run.start > best.end - best.start) best = run;
+      runStart = -1;
+    }
+  }
+  if (!best || (best.end - best.start + 1) * BIN < minGap) return [];
+
+  const cut = x0 + ((best.start + best.end + 1) / 2) * BIN;
+  const left = textSpans.filter((sp) => (sp.x + spanRight(sp)) / 2 < cut);
+  const right = textSpans.filter((sp) => (sp.x + spanRight(sp)) / 2 >= cut);
+  const chars = (list: RawSpan[]) => list.reduce((acc, sp) => acc + sp.str.trim().length, 0);
+  const total = chars(textSpans);
+  const distinctRows = (list: RawSpan[]) => new Set(list.map((sp) => Math.round(sp.y / 3))).size;
+  if (
+    chars(left) < total * 0.15 ||
+    chars(right) < total * 0.15 ||
+    distinctRows(left) < 4 ||
+    distinctRows(right) < 4
+  ) {
+    return [];
+  }
+
+  return [
+    ...detectColumnCuts(left, x0, cut, depth + 1),
+    cut,
+    ...detectColumnCuts(right, cut, x1, depth + 1),
+  ];
+}
+
+function columnOf(x: number, cuts: number[]): number {
+  let col = 0;
+  while (col < cuts.length && x >= cuts[col]) col++;
+  return col;
 }
 
 function groupSpansIntoLines(
@@ -244,6 +319,7 @@ function groupSpansIntoLines(
   pageNumber: number,
   pageBottom: number,
   pageHeight: number,
+  column = 0,
 ): TextLine[] {
   if (spans.length === 0) return [];
 
@@ -320,6 +396,7 @@ function groupSpansIntoLines(
       y: avgY,
       yRatio,
       fontSize: avgFontSize,
+      column,
     });
   }
 
@@ -554,9 +631,62 @@ function boxesOverlapSignificantly(
   return interArea / Math.min(aArea, bArea) > 0.55;
 }
 
+export interface ProcessPdfOptions {
+  /**
+   * Reads the text of a scanned page (rendered as JPEG, base64 without prefix).
+   * Return the transcription (blank-line separated paragraphs, `#`/`##` headings), or null
+   * when the page has no readable text (a real picture). Without it, scans stay as images.
+   */
+  ocrPage?: (jpegBase64: string, pageNum: number) => Promise<string | null>;
+}
+
+/** Renders a PDF page to a JPEG (base64, no data: prefix) for OCR. */
+async function renderPageToJpeg(page: pdfjsLib.PDFPageProxy): Promise<string | null> {
+  const base = page.getViewport({ scale: 1 });
+  const scale = Math.min(2.5, 2000 / Math.max(base.width, base.height));
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  return dataUrl.slice(dataUrl.indexOf(',') + 1);
+}
+
+/** Turns an OCR transcription into document blocks for one page. */
+function ocrTextToBlocks(text: string, pageNumber: number, nextId: () => string): DocumentBlock[] {
+  const out: DocumentBlock[] = [];
+  const paragraphs = text
+    .replace(/\r\n/g, '\n')
+    .split(/\n\s*\n/)
+    .map((para) => para.trim())
+    .filter(Boolean);
+  for (const para of paragraphs) {
+    const heading = /^(#{1,3})\s+(.+)$/s.exec(para);
+    const joined = (heading ? heading[2] : para)
+      .replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ])-\n([a-záéíóúüñ])/g, '$1$2')
+      .replace(/\s*\n\s*/g, ' ')
+      .trim();
+    if (!joined) continue;
+    const isList = !heading && /^([-•*]|\d+[.)])\s+/.test(joined);
+    out.push({
+      id: nextId(),
+      type: heading ? (heading[1].length === 1 ? 'h1' : 'h2') : isList ? 'list-item' : 'p',
+      text: isList ? joined.replace(/^([-•*])\s+/, '') : joined,
+      pageNumber,
+    });
+  }
+  return out;
+}
+
 export async function processPdfFile(
   file: File,
   onProgress: (progress: PdfProgressState) => void,
+  options: ProcessPdfOptions = {},
 ): Promise<ParsedPdfDocument> {
   onProgress({
     stage: 'loading',
@@ -576,6 +706,9 @@ export async function processPdfFile(
   const pageImagesMap = new Map<number, ExtractedImage[]>();
 
   let imageCounter = 0;
+  const pageColumnCuts = new Map<number, number[]>();
+  const pageOcrText = new Map<number, string>();
+  const scannedPagesWithoutOcr: number[] = [];
 
   for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
     onProgress({
@@ -598,6 +731,7 @@ export async function processPdfFile(
     const ctmStack: Matrix6[] = [];
     let ctm: Matrix6 = [1, 0, 0, 1, 0, 0];
     const pageImgs: ExtractedImage[] = [];
+    const pageScanCandidates: ExtractedImage[] = [];
     const seenPositions = new Set<string>();
     const rasterBoxes: Array<{ minX: number; minY: number; maxX: number; maxY: number }> = [];
     const vectorPrimitives: VectorBox[] = [];
@@ -639,6 +773,8 @@ export async function processPdfFile(
         const bounds = getTransformedBounds(ctm);
         // Ignore tiny decorative hairlines or offscreen artifacts
         if (bounds.width < 18 || bounds.height < 18) continue;
+        // Scanned page (or two-page spread) painted as one big image: decide after reading the text layer.
+        const coversPage = (bounds.width * bounds.height) / Math.max(1, pageWidth * pageHeight) >= 0.7;
 
         const posKey = `${Math.round(bounds.minX)}_${Math.round(bounds.minY)}_${Math.round(bounds.width)}_${Math.round(bounds.height)}`;
         if (seenPositions.has(posKey)) continue;
@@ -679,6 +815,11 @@ export async function processPdfFile(
           selected: true,
           source: 'pdf',
         };
+
+        if (coversPage) {
+          pageScanCandidates.push(extracted);
+          continue;
+        }
 
         images.push(extracted);
         pageImgs.push(extracted);
@@ -807,7 +948,56 @@ export async function processPdfFile(
       });
     }
 
-    const lines = groupSpansIntoLines(rawSpans, pageNum, pageBottom, pageHeight);
+    // A full-page image is a scan. With a text layer on top it's just the background: drop it.
+    // Without text, read it with OCR; only a page with no readable text is kept as a picture.
+    const textChars = rawSpans.reduce((acc, sp) => acc + sp.str.trim().length, 0);
+    if (pageScanCandidates.length > 0) {
+      let keepAsImage = false;
+      if (textChars < 20) {
+        if (options.ocrPage) {
+          onProgress({
+            stage: 'text',
+            currentPage: pageNum,
+            totalPages,
+            message: `Leyendo el texto escaneado de la página ${pageNum} de ${totalPages}...`,
+            percent: Math.round(8 + (pageNum / totalPages) * 72),
+          });
+          try {
+            const jpeg = await renderPageToJpeg(page);
+            const ocr = jpeg ? await options.ocrPage(jpeg, pageNum) : null;
+            if (ocr && ocr.trim().length >= 20) pageOcrText.set(pageNum, ocr.trim());
+            else keepAsImage = true; // no readable text: a real picture
+          } catch {
+            // OCR failed (quota, network…): keep the scan so no content is lost, and report it.
+            keepAsImage = true;
+            scannedPagesWithoutOcr.push(pageNum);
+          }
+        } else {
+          keepAsImage = true;
+          scannedPagesWithoutOcr.push(pageNum);
+        }
+      }
+      for (const scan of pageScanCandidates) {
+        if (keepAsImage) {
+          images.push(scan);
+          pageImgs.push(scan);
+        } else {
+          URL.revokeObjectURL(scan.objectUrl);
+        }
+      }
+    }
+
+    // Two-page spreads / multi-column pages: read each column top-to-bottom, left to right.
+    const pageLeft = viewBox[0];
+    const cuts = detectColumnCuts(rawSpans, pageLeft, pageLeft + pageWidth);
+    pageColumnCuts.set(pageNum, cuts);
+    const spansByColumn: RawSpan[][] = Array.from({ length: cuts.length + 1 }, () => []);
+    for (const sp of rawSpans) {
+      spansByColumn[columnOf((sp.x + spanRight(sp)) / 2, cuts)].push(sp);
+    }
+    const lines = spansByColumn.flatMap((colSpans, col) =>
+      groupSpansIntoLines(colSpans, pageNum, pageBottom, pageHeight, col),
+    );
     allPagesLines.push(lines);
   }
 
@@ -829,21 +1019,29 @@ export async function processPdfFile(
   let blockCounter = 0;
 
   type FlowItem =
-    | { kind: 'line'; y: number; x: number; line: TextLine }
-    | { kind: 'img'; y: number; x: number; image: ExtractedImage };
+    | { kind: 'line'; y: number; x: number; col: number; line: TextLine }
+    | { kind: 'img'; y: number; x: number; col: number; image: ExtractedImage };
 
   for (let pageIdx = 0; pageIdx < allPagesLines.length; pageIdx++) {
     const pageNum = pageIdx + 1;
     const cleanLines = allPagesLines[pageIdx].filter((l) => !l.isNoise);
     const pageImgs = pageImagesMap.get(pageNum) ?? [];
 
+    const cuts = pageColumnCuts.get(pageNum) ?? [];
     const flowItems: FlowItem[] = [
-      ...cleanLines.map((line) => ({ kind: 'line' as const, y: line.y, x: line.x, line })),
-      ...pageImgs.map((image) => ({ kind: 'img' as const, y: image.y, x: image.x, image })),
+      ...cleanLines.map((line) => ({ kind: 'line' as const, y: line.y, x: line.x, col: line.column, line })),
+      ...pageImgs.map((image) => ({
+        kind: 'img' as const,
+        y: image.y,
+        x: image.x,
+        col: columnOf(image.x + 4, cuts),
+        image,
+      })),
     ];
 
-    // Sort top-to-bottom (Y descending), left-to-right (X ascending)
+    // Column by column; inside each, top-to-bottom (Y descending), left-to-right (X ascending)
     flowItems.sort((a, b) => {
+      if (a.col !== b.col) return a.col - b.col;
       const dy = b.y - a.y;
       if (Math.abs(dy) > 4) return dy;
       return a.x - b.x;
@@ -851,9 +1049,26 @@ export async function processPdfFile(
 
     const startIndex = blocks.length;
 
+    const ocrText = pageOcrText.get(pageNum);
+    if (ocrText) {
+      for (const image of pageImgs) {
+        blockCounter++;
+        blocks.push({ id: `blk_${blockCounter}`, type: 'image', text: image.tag, imageId: image.id, pageNumber: pageNum });
+      }
+      blocks.push(
+        ...ocrTextToBlocks(ocrText, pageNum, () => {
+          blockCounter++;
+          return `blk_${blockCounter}`;
+        }),
+      );
+      pageRanges.push({ pageNumber: pageNum, startIndex, endIndex: blocks.length });
+      continue;
+    }
+
     let openBlock: DocumentBlock | null = null;
     let prevLineY: number | null = null;
     let prevLineFontSize: number | null = null;
+    let prevColumn: number | null = null;
 
     const flushOpen = () => {
       if (openBlock && openBlock.text.trim()) {
@@ -889,6 +1104,14 @@ export async function processPdfFile(
               : 'p';
 
       const dy = prevLineY !== null ? prevLineY - line.y : Infinity;
+      // Jumped to the next column/page of a spread: a sentence cut mid-way continues there.
+      const columnChanged = prevColumn !== null && line.column !== prevColumn;
+      const continuesAcrossColumn =
+        columnChanged &&
+        openBlock !== null &&
+        (openBlock as DocumentBlock).type === 'p' &&
+        !/[.!?:»"')\]]$/.test((openBlock as DocumentBlock).text.trim()) &&
+        /^[a-záéíóúüñ,;(]/.test(line.text.trim());
 
       if (detectedType === 'h1' || detectedType === 'h2') {
         // Join consecutive lines of the same heading if tightly spaced
@@ -926,7 +1149,7 @@ export async function processPdfFile(
         if (
           openBlock &&
           (openBlock.type === 'p' || openBlock.type === 'list-item') &&
-          dy <= normalLineSpacing * 1.4
+          ((!columnChanged && dy <= normalLineSpacing * 1.4) || continuesAcrossColumn)
         ) {
           if (shouldDehyphenate(openBlock.text, line.text)) {
             openBlock.text = openBlock.text.slice(0, -1) + line.text;
@@ -948,6 +1171,7 @@ export async function processPdfFile(
 
       prevLineY = line.y;
       prevLineFontSize = line.fontSize;
+      prevColumn = line.column;
     }
 
     flushOpen();
@@ -1019,5 +1243,7 @@ export async function processPdfFile(
     images,
     blocks: mergedBlocks,
     pageRanges: finalPageRanges,
+    ocrPages: [...pageOcrText.keys()],
+    scannedPagesWithoutOcr,
   };
 }

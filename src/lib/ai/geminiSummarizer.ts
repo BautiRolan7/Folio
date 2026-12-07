@@ -1065,3 +1065,48 @@ ${markdown}
   if (!cleaned) throw new Error('La IA devolvió una respuesta vacía.');
   return cleaned;
 }
+
+/**
+ * OCR for scanned PDF pages with Gemini (vision works with free-tier keys).
+ * Handles two-page spreads and multi-column layouts by transcribing in reading order.
+ * Returns null when the page has no readable text (it's a picture).
+ */
+export async function transcribeScannedPage(params: {
+  apiKey: string;
+  model?: string;
+  jpegBase64: string;
+  signal?: AbortSignal;
+}): Promise<string | null> {
+  const { apiKey, model = DEFAULT_GEMINI_MODEL, jpegBase64, signal } = params;
+  const trimmedKey = apiKey.trim();
+  if (!trimmedKey) return null;
+
+  const prompt = `Transcribí el texto de esta imagen escaneada de un libro o apunte, EXACTAMENTE como está escrito (no resumas, no corrijas, no traduzcas).
+
+Reglas:
+- Si la imagen muestra DOS páginas una al lado de la otra (libro abierto), transcribí PRIMERO la página izquierda completa y DESPUÉS la página derecha completa. Si una página tiene columnas, leé cada columna de arriba abajo, de izquierda a derecha.
+- Omití números de página, encabezados y pies de página repetidos.
+- Uní las palabras cortadas con guion al final de línea (p. ej. "llama-" + "do" → "llamado") y uní las líneas de un mismo párrafo en una sola.
+- Separá los párrafos con una línea en blanco. Si una oración sigue de la página izquierda a la derecha, mantenela en el mismo párrafo.
+- Títulos: "# Título" (principal) o "## Subtítulo".
+- Conservá citas, comillas, guiones de diálogo y referencias tal cual.
+- Si la imagen no contiene texto legible (es solo una foto o ilustración), respondé exactamente: SIN_TEXTO
+- Respondé solo con la transcripción, sin comentarios.`;
+
+  const text = await callGeminiWithRetryAndFallback({
+    apiKey: trimmedKey,
+    preferredModel: model,
+    parts: [{ inlineData: { mimeType: 'image/jpeg', data: jpegBase64 } }, { text: prompt }],
+    chunkIndex: 0,
+    totalChunks: 1,
+    onProgress: () => {},
+    signal,
+  });
+
+  const cleaned = text
+    .replace(/^```(?:markdown|md|text)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/i, '')
+    .trim();
+  if (!cleaned || /^SIN_TEXTO\.?$/i.test(cleaned)) return null;
+  return cleaned;
+}
