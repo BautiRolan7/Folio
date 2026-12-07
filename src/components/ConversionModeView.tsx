@@ -205,7 +205,7 @@ export const ConversionModeView: React.FC<ConversionModeViewProps> = ({
           <div className={`rounded-xl p-4 ${t.cardSubtleClass}`}>
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
-                <ImageIcon className="h-4 w-4 text-sky-400" />
+                <ImageIcon className="h-4 w-4 text-white" />
                 <div>
                   <div className={`text-xs font-semibold ${t.titleText}`}>
                     2. Agregar imágenes

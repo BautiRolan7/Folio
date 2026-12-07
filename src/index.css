@@ -10,7 +10,7 @@
   --radius-3xl: 12px;
   /* Fast, purposeful motion */
   --default-transition-duration: 100ms;
-  --color-primary: #097fe8;
+  --color-primary: #ffffff;
   --color-accent: #9c7054;
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
   --font-serif: Georgia, 'Times New Roman', serif;
@@ -75,9 +75,10 @@
   }
 }
 
-/* Keyboard focus: 2px primary outline, 2px offset */
+/* Keyboard focus: 2px white outline (with a dark halo so it shows on light areas), 2px offset */
 :focus-visible {
-  outline: 2px solid #097fe8;
+  outline: 2px solid #ffffff;
+  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.55);
   outline-offset: 2px;
 }
 

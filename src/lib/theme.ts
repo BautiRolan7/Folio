@@ -19,13 +19,13 @@ export interface ThemeTokens {
 
 /**
  * Folio design tokens, based on the Notion design system (clear hierarchy by weight/size,
- * primary blue #097fe8, hairline borders, small radii, fast motion), on top of our
+ * monochrome black & white controls, hairline borders, small radii, fast motion), on top of our
  * smoked frosted glass with film grain.
  */
 export const FOLIO_COLORS = {
-  primary: '#097fe8',
-  primaryHover: '#0a6fcb',
-  onPrimary: '#ffffff',
+  primary: '#ffffff',
+  primaryHover: '#e5e5e5',
+  onPrimary: '#09090b',
   accent: '#9c7054',
   textMuted: '#a39e98',
 } as const;
@@ -42,13 +42,13 @@ const GLASS_TOKENS: ThemeTokens = {
   mutedText: 'text-white/65',
   accentBadge: 'bg-white/[0.08] text-white border border-white/15',
   primaryBtn:
-    'bg-[#097fe8] text-white border border-[#097fe8] hover:bg-[#0a6fcb] hover:border-[#0a6fcb] font-semibold',
+    'bg-white text-[#09090b] border border-white hover:bg-white/85 hover:border-white/85 font-semibold',
   secondaryBtn:
     'bg-white/[0.06] text-white border border-white/15 hover:bg-white/[0.12] hover:border-white/25 font-medium',
   inputClass:
-    'bg-black/25 border border-white/15 text-white placeholder:text-white/40 focus:border-[#097fe8] focus:outline-none focus:ring-2 focus:ring-[#097fe8]/40',
+    'bg-black/25 border border-white/15 text-white placeholder:text-white/40 focus:border-white/70 focus:outline-none focus:ring-2 focus:ring-white/25',
   dividerClass: 'border-white/12',
-  pillActive: 'bg-[#097fe8] text-white font-semibold',
+  pillActive: 'bg-white text-[#09090b] font-semibold',
   pillInactive: 'text-white/80 hover:text-white hover:bg-white/[0.08]',
 };
 
