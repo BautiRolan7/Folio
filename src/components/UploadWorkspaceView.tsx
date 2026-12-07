@@ -99,7 +99,7 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
           isDragging ? 'ring-2 ring-white' : ''
         }`}
       >
-        <ShinyBorder accentColor="#ffffff" accentSoftColor="#ffffff" cornerRadius={16} />
+        <ShinyBorder accentColor="#ffffff" accentSoftColor="#ffffff" cornerRadius={12} />
         <input
           ref={inputRef}
           type="file"

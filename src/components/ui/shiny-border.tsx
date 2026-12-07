@@ -9,7 +9,7 @@ interface ShinyBorderProps {
   sweepDuration?: number;
   /** Arc length of the gleam, in % of the perimeter. */
   arcWidth?: number;
-  /** Must match the parent's border-radius, in px. */
+  /** Must match the parent's border-radius (outer edge), in px. */
   cornerRadius?: number;
   /** Ring thickness, in px. */
   borderWidth?: number;
@@ -28,7 +28,7 @@ export function ShinyBorder({
   accentSoftColor = '#ffffff',
   sweepDuration = 6,
   arcWidth = 6,
-  cornerRadius = 16,
+  cornerRadius = 12,
   borderWidth = 1.5,
   glowOpacity = 0.55,
 }: ShinyBorderProps) {
@@ -46,7 +46,7 @@ export function ShinyBorder({
     .${scope}, .${scope}-glow {
       position: absolute;
       inset: -1px;
-      border-radius: ${cornerRadius + 1}px;
+      border-radius: ${cornerRadius}px;
       pointer-events: none;
       background: conic-gradient(
         from var(${angle}),
