@@ -118,7 +118,7 @@ export const UploadWorkspaceView: React.FC<UploadWorkspaceViewProps> = ({
           <div className={`mb-3 flex h-12 w-12 items-center justify-center rounded-2xl ${t.accentBadge}`}>
             <FileUp className="h-6 w-6" strokeWidth={1.6} />
           </div>
-          <h2 className="font-serif text-[26px] leading-tight font-normal tracking-[-0.01em] text-white">
+          <h2 className="text-[26px] leading-[1.23] font-bold tracking-[-0.625px] text-white">
             {parsedPdf ? 'Cargar otro PDF' : 'Arrastrá o seleccioná tu documento PDF'}
           </h2>
           <p className="mt-1 max-w-md text-sm text-white/70">

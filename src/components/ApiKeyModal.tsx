@@ -60,7 +60,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               <KeyRound className="h-4 w-4" strokeWidth={1.6} />
             </span>
             <div>
-              <h2 id="api-modal-title" className={`font-serif text-xl font-normal ${t.titleText}`}>
+              <h2 id="api-modal-title" className={`text-xl font-bold tracking-[-0.4px] ${t.titleText}`}>
                 Configuración BYOK — Google Gemini
               </h2>
               <p className={`font-mono-tech text-[11px] ${t.mutedText}`}>

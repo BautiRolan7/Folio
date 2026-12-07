@@ -26,7 +26,7 @@ export const ImageSelectorView: React.FC<ImageSelectorViewProps> = ({
       <div className={`rounded-2xl p-6 ${t.cardClass}`}>
         <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4 border-current/10">
           <div>
-            <h2 className={`font-serif text-[26px] leading-tight font-normal tracking-[-0.01em] ${t.titleText}`}>
+            <h2 className={`text-[26px] leading-[1.23] font-bold tracking-[-0.625px] ${t.titleText}`}>
               Selector de Imágenes Extraídas
             </h2>
             <p className={`mt-1 text-xs ${t.mutedText}`}>

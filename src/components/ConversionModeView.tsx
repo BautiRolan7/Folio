@@ -135,7 +135,7 @@ export const ConversionModeView: React.FC<ConversionModeViewProps> = ({
       <div className={`space-y-5 rounded-2xl p-6 ${t.cardClass}`}>
         <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4 border-current/10">
           <div>
-            <h2 className={`font-serif text-[26px] leading-tight font-normal tracking-[-0.01em] ${t.titleText}`}>
+            <h2 className={`text-[26px] leading-[1.23] font-bold tracking-[-0.625px] ${t.titleText}`}>
               Configuración del Documento EPUB
             </h2>
             <p className={`mt-0.5 text-xs ${t.mutedText}`}>

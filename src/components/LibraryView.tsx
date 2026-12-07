@@ -138,7 +138,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ refreshKey, onEdit }) 
           <span className={`flex h-8 w-8 items-center justify-center rounded-xl ${t.accentBadge}`}>
             <Library className="h-4 w-4" strokeWidth={1.8} />
           </span>
-          <span className="font-serif text-lg leading-none">Mi biblioteca</span>
+          <span className="text-[15px] leading-none font-bold tracking-[-0.2px]">Mi biblioteca</span>
         </div>
 
         <div
@@ -148,7 +148,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ refreshKey, onEdit }) 
         >
           {activeTitle && (
             <div className={`rounded-2xl px-6 py-2.5 ${t.cardClass}`}>
-              <h1 className="truncate font-serif text-[22px] leading-tight font-normal">{activeTitle}</h1>
+              <h1 className="truncate text-[20px] leading-[1.23] font-bold tracking-[-0.5px]">{activeTitle}</h1>
               <p className="mt-0.5 truncate text-xs text-white/70">
                 {reading
                   ? 'Editá, descargá o eliminá el libro · tocá la X para cerrarlo'

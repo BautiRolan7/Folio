@@ -1007,7 +1007,7 @@ export const EpubPreviewView: React.FC<EpubPreviewViewProps> = ({
             >
               <div className="mb-4 flex items-start justify-between gap-4">
                 <div>
-                  <h3 className="font-serif text-[22px] leading-tight font-normal text-white">
+                  <h3 className="text-[22px] leading-[1.23] font-bold tracking-[-0.5px] text-white">
                     Elegí la imagen de tapa
                   </h3>
                   <p className={`mt-1 text-xs ${t.mutedText}`}>

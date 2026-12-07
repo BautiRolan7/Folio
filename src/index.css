@@ -1,14 +1,25 @@
 @import "tailwindcss";
 
 @theme {
+  /* Notion-style radii: sm 4 · md 5 · lg 5 (inputs, small buttons) · xl 8 (buttons) · 2xl 12 (cards) */
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 5px;
+  --radius-xl: 8px;
+  --radius-2xl: 12px;
+  --radius-3xl: 12px;
+  /* Fast, purposeful motion */
+  --default-transition-duration: 100ms;
+  --color-primary: #097fe8;
+  --color-accent: #9c7054;
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-serif: Georgia, 'Times New Roman', serif;
 }
 
 @layer base {
   :root {
     --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-    --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+    --font-serif: Georgia, 'Times New Roman', serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
@@ -31,6 +42,8 @@
     margin: 0;
     padding: 0;
     font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.43;
     overflow: hidden;
   }
 }
@@ -60,6 +73,12 @@
   .folio-logo-rise {
     animation-duration: 0.01ms;
   }
+}
+
+/* Keyboard focus: 2px primary outline, 2px offset */
+:focus-visible {
+  outline: 2px solid #097fe8;
+  outline-offset: 2px;
 }
 
 .font-mono-tech {
